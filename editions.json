@@ -1,0 +1,4 @@
+---
+layout: null
+---
+[{% assign written = false %}{% for f in site.static_files %}{% if f.path contains "/updates/memo-" and f.extname == ".bin" %}{% if written %},{% endif %}{{ f.name | jsonify }}{% assign written = true %}{% endif %}{% endfor %}]
