@@ -625,3 +625,28 @@ footer a{font-size:22px}
 @media(max-width:365px){#manage span{display:none}.hero .frontlinks .more{padding:8px 12px;font-size:15px}.dayCopy p,.ribbon{font-size:13px}.jm-title h2{font-size:20px}.filters button{padding:4px 9px}.frontlinks{gap:7px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-iteration-count:1!important;animation-duration:.001ms!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
 .inner-title .love-note{display:flex;align-items:center;gap:8px;font-size:clamp(17px,1.55vw,24px);color:#a84252;letter-spacing:.02em;margin-top:14px}.love-note svg{color:#e57681;transform:rotate(-10deg)}.dayCopy .tag{font-size:clamp(18px,1.55vw,25px);letter-spacing:.08em;color:#a34b4c}
+#unlock h1 svg{width:92%;right:4%}
+#mast .brand{font-size:clamp(20px,2vw,29px);letter-spacing:0;gap:8px}
+.hero-copy h1{font-size:clamp(34px,4.6vw,84px);letter-spacing:.012em}
+@media(max-width:1050px){
+ #mast .brand{font-size:19px;gap:6px}
+ #mast .brand img{width:33px;height:33px}
+ #mast nav{gap:18px}
+}
+@media(min-width:681px) and (max-width:820px){
+ #mast .brand{font-size:17px}
+ #mast .brand img{width:27px;height:27px}
+ #mast nav{gap:13px;font-size:17px}
+}
+@media(max-width:680px){
+ #mast .brand{font-size:clamp(16px,4.55vw,21px)}
+ #mast .brand img{width:29px;height:29px}
+ .hero-copy h1{font-size:clamp(22px,7.45vw,47px);letter-spacing:0;margin-block:12px 6px}
+}
+@media(max-width:440px){#mast #manage span{display:none}#mast .toolbox{gap:10px}}
+@media(max-width:365px){
+ #mast,.covering #mast{padding-inline:13px}
+ #mast .brand{font-size:15px;gap:4px}
+ #mast .brand img{width:25px;height:25px}
+ #mast .toolbox{gap:8px}
+}

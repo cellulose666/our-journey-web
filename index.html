@@ -7,12 +7,12 @@
 <meta name="robots" content="noindex,nofollow,noarchive">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="theme-color" content="#fff7ec">
-<title>和你，在路上 · 两个人的旅行手记</title>
+<title>恋爱日记</title>
 <link rel="icon" href="mark.svg?journal=2">
 <link rel="preload" as="font" href="diary-ui.woff2" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?journal=3">
-<script defer src="vault.js"></script>
-<script defer src="reader.js?journal=3"></script>
+<link rel="stylesheet" href="style.css?journal=4">
+<script defer src="vault.js?journal=4"></script>
+<script defer src="reader.js?journal=4"></script>
 <script defer src="editor.js"></script>
 </head>
 <body class="sealed">
@@ -98,8 +98,8 @@
 <svg class="friends" viewBox="0 0 320 170" aria-hidden="true"><use href="#pals"/></svg>
 <form id="unlock" autocomplete="off">
 <span class="tape peach" aria-hidden="true"></span><span class="tape mint" aria-hidden="true"></span>
-<h1>和你<span class="pause-comma">，</span>在路上<svg aria-hidden="true" viewBox="0 0 210 14"><path d="M4 10Q72 0 204 9" fill="none" stroke="#ffb5a4" stroke-width="7" stroke-linecap="round"/></svg></h1>
-<p class="invitation">输入相册密码，翻开我们的旅行手记</p>
+<h1>恋爱日记<svg aria-hidden="true" viewBox="0 0 210 14"><path d="M4 10Q72 0 204 9" fill="none" stroke="#ffb5a4" stroke-width="7" stroke-linecap="round"/></svg></h1>
+<p class="invitation">输入相册密码，翻开我们的恋爱日记</p>
 <div class="field"><svg class="tiny-lock" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="4"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg><input type="password" id="pass" placeholder="相册密码" aria-label="相册密码" spellcheck="false" autocomplete="off" autocapitalize="none" required maxlength="160"><button id="peek" type="button" aria-label="显示密码"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
  
 <button type="submit" id="enter">打开相册　→</button><div id="error" role="status"></div>
@@ -109,14 +109,14 @@
 </section>
 <div id="album" hidden>
 <header id="mast">
- <a href="#home" class="brand" aria-label="两人行记，回到首页">
+ <a href="#home" class="brand" aria-label="恋爱日记，回到首页">
  <img src="mark.svg?journal=2" alt="" width="42" height="42">
- 两人行记</a>
+ <span id="album-name">恋爱日记</span></a>
  <nav aria-label="主导航"><a href="#home">相册</a><a href="#days">纪念日</a><a href="#map">地图</a><a href="#saved">收藏</a></nav>
  <div class="toolbox"><button id="manage" aria-label="管理照片" title="管理照片"><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" width="20" height="20" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 7v10M7 12h10"/></svg><span>管理照片</span></button><button class="screen" id="play">放映</button><button id="lock" aria-label="锁定相册" title="锁定相册"><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" width="20" height="20" stroke-width="1.7"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button></div>
 </header>
 <main id="main"></main>
-<footer><span id="opening"></span><i></i><a href="#home">和你，在路上</a><i></i><button id="top">回到顶部 ↑</button></footer>
+<footer><span id="opening"></span><i></i><a href="#home" id="footer-name">恋爱日记</a><i></i><button id="top">回到顶部 ↑</button></footer>
 <dialog id="viewer" aria-label="照片放映">
  <div class="bar"><span id="number"></span><div><button id="save"></button><button id="auto" aria-label="自动播放"></button><button id="close" aria-label="关闭大图"></button></div></div>
  <div class="stage"><img id="picture" alt=""><button id="back" aria-label="上一张"></button><button id="next" aria-label="下一张"></button></div>

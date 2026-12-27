@@ -89,6 +89,9 @@ async function getEditions(data,key){
  return names;
 }
 function conceal(){
+ document.title='恋爱日记';
+ byId('album-name').textContent=byId('footer-name').textContent='恋爱日记';
+ byId('album-name').parentElement.setAttribute('aria-label','恋爱日记，回到首页');
  document.body.className='sealed';
  byId('album').hidden=true;byId('gate').hidden=false;byId('pass').value='';
  for(const d of document.querySelectorAll('dialog[open]'))d.close();

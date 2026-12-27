@@ -1,5 +1,10 @@
 "use strict";
 function startJournal(data){
+ const bookTitle=data.bookTitle||'恋爱日记';
+ const name=document.getElementById('album-name');
+ name.textContent=bookTitle;
+ name.parentElement.setAttribute('aria-label',bookTitle+'，回到首页');
+ document.getElementById('footer-name').textContent=bookTitle;
 const $=id=>document.getElementById(id);
 const main=$('main'),viewer=$('viewer'),stage=document.querySelector('.stage');
 const chapters=data.chapters;
@@ -35,8 +40,8 @@ function cover(){
 function home(){
  main.innerHTML=`<section class="hero" aria-label="封面精选">
  <div id="heroPic"></div><div class="shade"></div>
- <div class="hero-copy"><div class="tag">OUR JOURNEY &nbsp; · &nbsp; ${years[0]} — ${years.at(-1)}</div>
- <h1>和你<span class="pause-comma">，</span>在路上<svg class="hero-heart" viewBox="0 0 40 36" aria-hidden="true"><use href="#littleHeart"/></svg></h1><p>${safe(data.intro)}</p>
+ <div class="hero-copy"><div class="tag">OUR LOVE DIARY &nbsp; · &nbsp; ${years[0]} — ${years.at(-1)}</div>
+ <h1>${safe(bookTitle)}<svg class="hero-heart" viewBox="0 0 40 36" aria-hidden="true"><use href="#littleHeart"/></svg></h1><p>${safe(data.intro)}</p>
  <div class="frontlinks"><a href="#days" class="more">${icon('heart',18)} 纪念日</a><a href="#map" class="more">${icon('pin',18)} 旅行地图</a></div></div>
  <div class="compass"><a id="openTrip"><div class="line" id="location" aria-live="polite"></div></a>
  <div class="steer"><div class="steps" id="step"></div><button data-dir="-1" class="arrow" aria-label="上一张封面">${icon('left')}</button><button data-dir="1" class="arrow" aria-label="下一张封面">${icon('right')}</button></div>
@@ -119,7 +124,7 @@ function render(){
  document.body.classList.toggle('covering',route==='home');
  document.querySelectorAll('nav a').forEach(link=>{
   if(link.hash==='#'+(a?lastPage:route))link.setAttribute('aria-current','page');else link.removeAttribute('aria-current')});
- document.title=(a?a.place+' · ':route==='map'?'旅行地图 · ':route==='days'?'纪念日 · ':route==='route'?'我们的足迹 · ':route==='saved'?'心动收藏 · ':'')+'和你，在路上';
+ document.title=(a?a.place+' · ':route==='map'?'旅行地图 · ':route==='days'?'纪念日 · ':route==='route'?'我们的足迹 · ':route==='saved'?'心动收藏 · ':'')+bookTitle;
  if(a)chapter(a);else if(route==='route')timeline();else if(route==='saved'){saved();bindPhotos(main);}else if(route==='days')anniversaries();else if(route==='map'){selection=all;drawJourneyMap(main,chapters,data.pins,slug=>{location.hash='trip/'+slug})}else home();
  bindPhotos(main);
  const restore=previous.startsWith('trip/')&&route===lastPage;
