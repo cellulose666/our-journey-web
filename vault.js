@@ -53,10 +53,11 @@ function readBlob(blob){
   rd.readAsArrayBuffer(blob)
  });
 }
+function journalDay(){return new Date(Date.now()+8*3600000).toISOString().slice(0,10)}
 function mergeLists(items,fn){return [].concat(...items.map(fn))}
 function resizeWatch(node,refresh){
  if(typeof ResizeObserver==='function'){
-  const observer=new ResizeObserver(refresh);observer.observe(node);return observer
+  try{const observer=new ResizeObserver(refresh);observer.observe(node);return observer}catch(err){}
  }
  window.addEventListener('resize',refresh);
  return {disconnect:()=>window.removeEventListener('resize',refresh)}
@@ -72,42 +73,160 @@ async function sealEdition(payload){
  if(file.size>20*1024*1024)throw new Error('这一批照片太大，请减少几张，分次保存。');
  return {name,file,count:editionNames.length};
 }
-function addURL(id,bytes){
- const url=URL.createObjectURL(new Blob([bytes],{type:'image/jpeg'}));photoURLs.set(id,url);return url;
+// The signed-in view has its own in-memory previews. No plaintext image cache on disk.
+let previews=null;
+const thumbIds=new Map(),previewURLs=new Map(),paintJobs=new WeakMap();
+function setupPreviews(data){
+ thumbIds.clear();
+ for(const row of data.chapters){
+  if(row.thumb&&row.cover)thumbIds.set(row.thumb,row.cover)
+ }
+ try{previews=JSON.parse(byId('sealed-previews').textContent)}catch(err){previews=null}
 }
-function photoURL(id){
+function inlinePicture(bytes,type){
+ let s='';
+ for(let j=0;j<bytes.length;j+=8192)s+=String.fromCharCode.apply(null,bytes.subarray(j,j+8192));
+ return 'data:image/'+type+';base64,'+btoa(s)
+}
+function previewURL(id){
+ const source=thumbIds.get(id)||id;
+ if(!previews||!previews[source])return Promise.resolve(null);
+ if(!previewURLs.has(source)){
+  const run=runId;
+  const bytes=Uint8Array.from(atob(previews[source]),ch=>ch.charCodeAt(0));
+  const job=unpack(albumKey,bytes,'preview:'+source)
+    .then(raw=>run===runId&&albumKey?inlinePicture(raw,'webp'):null).catch(()=>null);
+  previewURLs.set(source,job)
+ }
+ return previewURLs.get(source)
+}
+function addURL(id,bytes){
+ let url;
+ try{url=URL.createObjectURL(new Blob([bytes],{type:'image/jpeg'}))}
+ catch(err){url=inlinePicture(bytes,'jpeg')}
+ photoURLs.set(id,url);return url;
+}
+// A second transport also works in embedded browsers with limited fetch support.
+function xhrBytes(url){
+ return new Promise((resolve,reject)=>{
+  const xhr=new XMLHttpRequest();
+  xhr.open('GET',url,true);xhr.responseType='arraybuffer';xhr.timeout=13500;
+  xhr.onload=()=>xhr.status===200&&xhr.response?resolve(new Uint8Array(xhr.response)):reject(Error('读取失败'));
+  xhr.onerror=xhr.onabort=xhr.ontimeout=()=>reject(Error('连接中断'));
+  xhr.onloadend=()=>inFlight.delete(xhr);
+  inFlight.add(xhr);xhr.send()
+ })
+}
+const queueHD=[];
+let runningHD=0;
+function dispatchHD(){
+ while(runningHD<3&&queueHD.length){
+  const job=queueHD.shift();
+  if(job.run!==runId||(!job.priority&&!job.used())){job.reject(Error('已换页'));continue}
+  runningHD++;
+  job.execute().then(job.resolve,job.reject).finally(()=>{runningHD--;dispatchHD()})
+ }
+}
+function photoURL(id,priority=false,img=null){
  verify(/^[a-f0-9]{32}$/.test(id));
  if(photoURLs.has(id))return Promise.resolve(photoURLs.get(id));
- if(!working.has(id)){
-  const run=runId,key=albumKey;
-  const job=readTwice('media/'+id+'.bin',14500,bytes=>unpack(key,bytes,'photo:'+id),run)
-  .then(bytes=>{if(run!==runId||!albumKey)throw Error('已锁定');return addURL(id,bytes)})
-  .finally(()=>{if(working.get(id)===job)working.delete(id)});
-  working.set(id,job)
+ if(working.has(id)){
+  const job=working.get(id);
+  if(img)job.clients.add(img);
+  if(priority){
+   job.priority=true;
+   const at=queueHD.indexOf(job);
+   if(at>0){queueHD.splice(at,1);queueHD.unshift(job)}
+  }
+  return job.promise
  }
- return working.get(id);
+ const key=albumKey,run=runId,path='media/'+id+'.bin';
+ const job={run,priority,clients:new Set(img?[img]:[]),
+  used(){return !this.clients.size||Array.from(this.clients).some(el=>el.isConnected&&el.dataset.media===id)},
+  async execute(){
+   let raw;
+   try{raw=await unpack(key,await loadBytes(path,10500),'photo:'+id)}
+   catch(err){
+    if(run!==runId||!albumKey||(!job.priority&&!job.used()))throw err;
+    await new Promise(resolve=>setTimeout(resolve,300));
+    if(run!==runId)throw err;
+    raw=await unpack(key,await xhrBytes(path+'?retry='+Date.now()),'photo:'+id)
+   }
+   if(run!==runId||!albumKey)throw Error('已锁定');
+   return addURL(id,raw)
+  }
+ };
+ job.promise=new Promise((resolve,reject)=>{job.resolve=resolve;job.reject=reject})
+  .finally(()=>{if(working.get(id)===job)working.delete(id)});
+ working.set(id,job);
+ if(priority)queueHD.unshift(job);else queueHD.push(job);
+ dispatchHD();return job.promise
 }
-function paintPhoto(img){
+function paintPhoto(img,manual=false){
  const id=img.dataset.media;
- if(!id||img.dataset.loaded===id||!albumKey)return;
- img.dataset.loaded=id;
- const run=runId;
- photoURL(id).then(url=>{
-  if(run===runId&&img.dataset.media===id){img.src=url;delete img.dataset.retry}
- }).catch(()=>{
-  if(run!==runId||img.dataset.media!==id)return;
-  delete img.dataset.loaded;
-  img.dataset.retry='true';img.alt='加载失败，点此重试'
+ if(!id||!albumKey||(!manual&&img.dataset.loaded===id))return;
+ const token={},run=runId,popup=img.id==='picture',priority=popup||img.getAttribute('fetchpriority')==='high';
+ const hdControl=popup?byId('retry-hd'):null;
+ if(hdControl)hdControl.hidden=true;
+ const current=()=>run===runId&&img.dataset.media===id&&paintJobs.get(img)===token;
+ paintJobs.set(img,token);img.dataset.loaded=id;
+ delete img.dataset.retry;
+ let shown='',small=null,failedHD=false,previewReady=false;
+ function failed(){
+  if(!current())return;
+  failedHD=true;
+  if(shown==='preview'){
+   if(hdControl)hdControl.hidden=false;
+  }else if(previewReady&&!shown){
+   delete img.dataset.loaded;img.dataset.retry='true';img.alt='图片暂时没打开，点此重试';
+   if(hdControl)hdControl.hidden=false
+  }
+ }
+ function show(src,quality){
+  if(!current()||!src||shown==='full')return;
+  shown=quality;img.dataset.quality=quality;
+  img.onerror=()=>{
+   if(!current()||shown!==quality)return;
+   shown='';delete img.dataset.quality;
+   if(quality==='full'){
+    if(photoURLs.get(id)===src)photoURLs.delete(id);
+    if(small)show(small,'preview');
+    failed()
+   }else if(failedHD)failed();
+  };
+  img.src=src;
+  if(hdControl)hdControl.hidden=quality==='full'||!failedHD
+ }
+ previewURL(id).then(src=>{
+  if(!current())return;
+  previewReady=true;small=src;
+  if(small)show(small,'preview');
+  if(failedHD)failed()
  });
+ photoURL(id,priority,img).then(src=>show(src,'full')).catch(failed)
 }
+byId('retry-hd').onclick=()=>paintPhoto(byId('picture'),true);
 document.addEventListener('click',e=>{
  const picture=e.target.closest('img[data-retry]');
  if(!picture)return;
- e.stopPropagation();e.preventDefault();paintPhoto(picture)
+ e.stopPropagation();e.preventDefault();paintPhoto(picture,true)
 },true);
-window.addEventListener('online',()=>document.querySelectorAll('img[data-retry]').forEach(paintPhoto));
-function setMedia(img,id){img.removeAttribute('src');delete img.dataset.loaded;img.dataset.media=id;paintPhoto(img)}
-const watches=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{for(const e of entries)if(e.isIntersecting){watches.unobserve(e.target);paintPhoto(e.target)}},{rootMargin:'340px'}):{observe:paintPhoto,disconnect(){}};
+window.addEventListener('online',()=>document.querySelectorAll('img[data-retry],img[data-quality="preview"]').forEach(img=>paintPhoto(img,true)));
+function setMedia(img,id){
+ img.onerror=null;img.removeAttribute('src');delete img.dataset.loaded;delete img.dataset.quality;delete img.dataset.retry;
+ img.dataset.media=id;paintPhoto(img)
+}
+function imageObserver(){
+ let observer;
+ try{observer=new IntersectionObserver(entries=>{
+   for(const e of entries)if(e.isIntersecting){observer.unobserve(e.target);paintPhoto(e.target)}
+ },{rootMargin:'180px'})}catch(err){}
+ return {
+  observe(img){if(observer)try{observer.observe(img);return}catch(err){}paintPhoto(img)},
+  disconnect(){if(observer)try{observer.disconnect()}catch(err){}}
+ }
+}
+const watches=imageObserver();
 function bindPhotos(scope){
  scope.querySelectorAll('img[data-cover-art]').forEach(img=>{if(!img.getAttribute('src'))img.src=byId('cover-'+img.dataset.coverArt).src});
  scope.querySelectorAll('img[data-media]').forEach(img=>{if(img.getAttribute('fetchpriority')==='high')paintPhoto(img);else if(!img.dataset.loaded)watches.observe(img)});
@@ -277,7 +396,8 @@ async function pushEntry(pack,count){
  const info=await resp.json();if(!resp.ok||!info.ok)throw Error(info.message||'未能同步，请重试。');
 }
 function conceal(){
- runId++;inFlight.forEach(c=>c.abort());watches.disconnect();working.clear();
+ runId++;inFlight.forEach(c=>c.abort());watches.disconnect();working.clear();previews=null;previewURLs.clear();thumbIds.clear();
+ for(const task of queueHD.splice(0))task.reject(Error('已锁定'));
  showStatus('');localPublisher=null;editionNames=[];syncedNames=[];
  byId('main').textContent='';byId('opening').textContent='';
  document.title='二阳和酸酸的恋爱日记';
@@ -287,7 +407,7 @@ function conceal(){
  byId('album').hidden=true;byId('picture').removeAttribute('src');byId('gate').hidden=false;byId('pass').value='';
  for(const d of document.querySelectorAll('dialog[open]'))d.close();
  albumKey=null;albumState=null;localChanges=[];
- for(const url of photoURLs.values())URL.revokeObjectURL(url);
+ for(const url of photoURLs.values())if(url.startsWith('blob:'))URL.revokeObjectURL(url);
  photoURLs.clear();
 }
 byId('lock').onclick=()=>{conceal();location.reload()};
@@ -328,6 +448,7 @@ async function openBook(key,encrypted,run,verified){
  const readBase=async()=>JSON.parse(decoder.decode(await unpack(key,encrypted,'album-v1')));
  const data=await readBase();if(run!==runId)return;verified();
  byId('enter').textContent='正在翻开日记…';
+ setupPreviews(data);
  const ready=await getEditions(data,key,run);
  if(location.hostname==='127.0.0.1'){
   try{
@@ -385,3 +506,4 @@ byId('unlock').onsubmit=async ev=>{
   if(step===1)input.focus();
  }finally{button.disabled=false;button.textContent='翻开日记　→'}
 };
+byId('enter').textContent='翻开日记　→';byId('enter').disabled=false;

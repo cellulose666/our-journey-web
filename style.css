@@ -903,3 +903,10 @@ img[data-retry]{cursor:pointer;min-height:68px;color:#824345;background:#fff1df}
  @media(max-height:750px) and (orientation:portrait){#gate{padding-top:18px}}
  @media(max-height:610px) and (orientation:portrait){#gate{padding-top:12px}}
 }
+/* Optional HD retry keeps the encrypted preview on screen. */
+#retry-hd{height:auto;min-height:34px;width:auto;color:#ffe7cc;font-size:15px;border:1px solid #ffe7cc70;border-radius:24px;padding:5px 12px}
+#retry-hd:hover{background:#fff2}
+#viewer .stage img[data-quality=preview]{image-rendering:auto}
+#viewer .stage img[data-quality=preview]:not([data-retry]){transition:opacity .2s}
+#viewer .bar span{white-space:nowrap}
+@media(max-width:680px){.bar{padding-inline:12px}#retry-hd{font-size:13px;padding:5px 8px}}
