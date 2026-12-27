@@ -7,9 +7,17 @@ function startJournal(data){
  document.getElementById('footer-name').textContent=bookTitle;
 const $=id=>document.getElementById(id);
 const main=$('main'),viewer=$('viewer'),stage=document.querySelector('.stage');
-const chapters=data.chapters;
-const years=[...new Set(chapters.map(a=>a.year))];
-const all=chapters.flatMap((a,idx)=>a.photos.map(p=>Object.assign(p,{place:a.place,chapter:idx})));
+let chapters,years,all,heroes;
+function rebuild(){
+ chapters=data.chapters.filter(c=>!c.archived);
+ years=[...new Set(chapters.map(a=>a.year))].sort();
+ all=chapters.flatMap((a,idx)=>a.photos.map(p=>Object.assign(p,{place:a.place,chapter:idx})));
+ heroes=data.heroes.filter(([id])=>chapters.some(c=>c.slug===id&&c.cover));
+ if(!heroes.length)heroes=chapters.filter(c=>c.cover).map(c=>[c.slug,'','50% 50%','50% 50%']).slice(-5).reverse();
+ $('play').disabled=!all.length;
+}
+rebuild();
+function askEditor(slug,action='edit'){window.openJournalEditor?.(slug,action)}
 const icons={
  right:'<path d="m9 5 7 7-7 7"/>',left:'<path d="m15 5-7 7 7 7"/>',
  go:'<path d="M3 12h17m-7-7 7 7-7 7"/>',diagonal:'<path d="M5 19 19 5M5 5h14v14"/>',
@@ -25,15 +33,19 @@ const two=n=>String(n).padStart(2,'0');
 const saveKey="journal.likes.v2";
 let liked=new Set(),persist=true;
 try{liked=new Set(JSON.parse(localStorage.getItem(saveKey)||"[]"))}catch{persist=false}
-const heroes=data.heroes;
+
 let frame=0,filter='全部',route='home',playing=false,queue=[],index=0,clock,toastTimer,selection=[],returnScroll=0;
 const filtered=()=>filter==='全部'?chapters:chapters.filter(a=>a.year===filter);
 const dateTag=a=>'<div class="row-meta"><span>'+a.date+'</span></div>';
 function cover(){
+ if(!heroes.length){
+  $('heroPic').innerHTML='<img src="lakeside.webp" alt="">';$('step').parentElement.hidden=true;
+  $('openTrip').href='#route';$('location').textContent='翻看行记';return
+ }
  const [slug,where,pos,mob]=heroes[frame],a=chapters.find(t=>t.slug===slug);
  const p=a.photos.find(p=>p.src===a.cover);
  $('heroPic').innerHTML='<img fetchpriority="high" alt="'+safe(p.caption)+'" style="object-position:'+pos+';--mobile:'+mob+'" data-media="'+p.src+'">';bindPhotos($('heroPic'));
- $('location').innerHTML=icon('pin',17)+safe(a.place)+' · '+safe(where)+'<span class="small">'+p.date+'</span>';
+ $('location').innerHTML=icon('pin',17)+safe(a.place)+(where?' · '+safe(where):'')+'<span class="small">'+p.date+'</span>';
  $('step').innerHTML=two(frame+1)+'<i><em style="width:'+100*(frame+1)/heroes.length+'%"></em></i><span>'+two(heroes.length)+'</span>';
  $('openTrip').href='#trip/'+slug;
 }
@@ -47,11 +59,12 @@ function home(){
  <div class="steer"><div class="steps" id="step"></div><button data-dir="-1" class="arrow" aria-label="上一张封面">${icon('left')}</button><button data-dir="1" class="arrow" aria-label="下一张封面">${icon('right')}</button></div>
  </div></section>
  <section class="container" id="albums"><div class="section-head"><div><h2>旅行相册<sup id="qty"></sup></h2><div class="tip" id="summary"></div></div>
- <div class="filters" aria-label="按年份查看">${['全部',...years].map(y=>'<button data-year="'+y+'">'+y+'</button>').join('')}</div></div>
+ <div class="filters" aria-label="按年份查看"><button class="jr-new" data-write="new">＋ 写日记</button>${['全部',...years].map(y=>'<button data-year="'+y+'">'+y+'</button>').join('')}</div></div>
  <div class="cards" id="cards"></div><a class="endlink" href="#route"><span>按时间回看</span>我们的足迹 ${icon("go",24)}</a></section>`;
  cover();cards();swipe(document.querySelector('.hero'),cycle);
 }
-function cycle(d){frame=(frame+heroes.length+d)%heroes.length;cover()}
+function cycle(d){if(!heroes.length)return;frame=(frame+heroes.length+d)%heroes.length;cover()}
+function coverImage(a,i=5){return a.thumb?'<img loading="'+(i<3?'eager':'lazy')+'" data-media="'+a.thumb+'" width="840" height="560" alt="'+safe(a.place)+'">':'<div class="jr-blank"><img src="couple.webp" alt=""><span>记下这一站</span></div>'}
 function cards(){
  const subset=filtered();
  selection=subset.flatMap(a=>a.photos);
@@ -59,7 +72,7 @@ function cards(){
  $('summary').textContent=(filter==='全部'?years.length+' 个年头':filter+' 年')+'    /    '+selection.length+' 张照片';
  document.querySelectorAll('[data-year]').forEach(b=>b.setAttribute('aria-pressed',String(filter===b.dataset.year)));
  $('cards').innerHTML=subset.map((a,i)=>`<a class="card" href="#trip/${a.slug}">
- <div class="frame"><img loading="${i<3?'eager':'lazy'}" data-media="${a.thumb}" width="840" height="560" alt="${safe(a.place)}"><span class="index">${two(chapters.indexOf(a)+1)}</span><span class="count">${icon('photos',14)} ${a.photos.length}</span></div>
+ <div class="frame">${coverImage(a,i)}<span class="index">${two(chapters.indexOf(a)+1)}</span><span class="count">${icon('photos',14)} ${a.photos.length}</span></div>
  ${dateTag(a)}<h3>${safe(a.place)} ${icon('diagonal',22)}</h3><p>${safe(a.title)}</p></a>`).join('');
 }
 function timeline(){
@@ -67,7 +80,7 @@ function timeline(){
  main.innerHTML='<section class="container"><div class="inner-title"><div class="tag">TRAVEL LOG</div><h1>我们的足迹</h1><p>'+safe(data.trail)+'</p></div>'+
  years.map(y=>{
  const g=chapters.filter(a=>a.year===y);
- return `<section class="year-block"><h2 class="route-year">${y}<small>${g.length} 篇手记</small></h2><div>${g.map(a=>`<a href="#trip/${a.slug}" class="route-item"><div>${dateTag(a)}<div class="route-title">${safe(a.place)} ${icon('diagonal',18)}</div><p>${safe(a.title)}</p></div><div class="frame"><img loading="lazy" data-media="${a.thumb}" alt="${safe(a.place)}"></div></a>`).join('')}</div></section>`}).join('')+'</section>'
+ return `<section class="year-block"><h2 class="route-year">${y}<small>${g.length} 篇手记</small></h2><div>${g.map(a=>`<a href="#trip/${a.slug}" class="route-item"><div>${dateTag(a)}<div class="route-title">${safe(a.place)} ${icon('diagonal',18)}</div><p>${safe(a.title)}</p></div><div class="frame">${coverImage(a)}</div></a>`).join('')}</div></section>`}).join('')+'</section>'
 }
 function heart(src){
  const yes=liked.has(src);
@@ -82,8 +95,8 @@ function chapter(a){
  const i=chapters.indexOf(a),next=chapters[i+1];
  main.innerHTML=`<section class="container"><a href="#${lastPage}" data-return class="plain">${icon('left',17)} ${lastPage==='route'?'返回足迹':lastPage==='map'?'返回地图':lastPage==='days'?'返回纪念日':'返回相册'}</a>
  <div class="inner-title"><div class="tag">CHAPTER ${two(i+1)} &nbsp; / &nbsp; ${a.date}</div><h1>${safe(a.place)} · ${safe(a.title)}</h1><p>${safe(a.story)}</p>${a.note?'<p class="love-note">'+icon('heart',17,true)+safe(a.note)+'</p>':''}</div>
- <div class="actions"><span class="small">${two(a.photos.length)} 张照片</span><button data-run>${icon('play',19)} 放映本章</button></div>
- ${grid(a.photos)}
+ <div class="actions"><span class="small">${two(a.photos.length)} 张照片</span><div class="jr-actions"><button data-write="edit" data-trip="${a.slug}">编辑本篇</button><button class="jr-new" data-write="photos" data-trip="${a.slug}">＋ 加照片</button>${a.photos.length?'<button data-run>'+icon('play',19)+' 放映</button>':''}</div></div>
+ ${a.photos.length?grid(a.photos):'<div class="jr-first"><img src="couple.webp" alt=""><p>这一站已经记下啦，照片可以慢慢补。</p></div>'}
  <a class="endlink" href="#${next?'trip/'+next.slug:'route'}"><span>${next?'下一站':'回望旅程'}</span>${next?safe(next.place):'我们的足迹'} ${icon('go',24)}</a></section>`
 }
 function saved(){
@@ -103,14 +116,14 @@ function anniversaries(){
  const items=all.filter(p=>{const time=Date.parse(p.date.replaceAll('.','-')+'T00:00:00Z');return time>=at(y+pick)&&time<at(y+pick+1)});
  selection=items;
  const yearsList=Array.from({length:yr+1},(_,ix)=>'<button data-period="'+ix+'" aria-pressed="'+(ix===pick)+'">第 '+(ix+1)+' 年</button>').join('');
- const lead=items[Math.min(items.length-1,1)]||all[0];
+ const lead=items[Math.min(items.length-1,1)]||all[0]||{src:"",place:"我们的日记",date:data.together};
  const range=n=>[y+n,two(m),two(d)].join('.');
  main.innerHTML='<section class="container anniversary"><a href="#home" class="plain">'+icon('left',17)+' 返回相册</a>'+
- '<div class="keepsake"><div class="dayCopy"><svg class="friends" viewBox="0 0 320 170" aria-hidden="true"><use href="#pals"/></svg><div class="tag">'+safe(data.anniversaryTo||'OUR ANNIVERSARY')+'</div><h1>我们在一起的第 <b>'+count+'</b> 天</h1><p>从 '+y+' 年 '+m+' 月 '+d+' 日那天起</p><div class="ribbon">'+icon('heart',19,true)+(anniversary?'今天是我们的 '+yr+' 周年纪念日':'距离 '+(yr+1)+' 周年，还有 '+distance+' 天')+'</div></div>'+
- '<div class="snap"><img data-media="'+lead.src+'" alt="这一年的照片"><small>'+safe(lead.place)+'　/　'+lead.date+'</small></div></div>'+
+ '<div class="keepsake"><div class="dayCopy"><img class="jr-pair" src="couple.webp" alt="二阳和酸酸的卡通合照"><div class="tag">'+safe(data.anniversaryTo||'OUR ANNIVERSARY')+'</div><h1>我们在一起的第 <b>'+count+'</b> 天</h1><p>从 '+y+' 年 '+m+' 月 '+d+' 日那天起</p><div class="ribbon">'+icon('heart',19,true)+(anniversary?'今天是我们的 '+yr+' 周年纪念日':'距离 '+(yr+1)+' 周年，还有 '+distance+' 天')+'</div></div>'+
+ '<div class="snap"><img '+(lead.src?'data-media="'+lead.src+'"':'src="lakeside.webp"')+' alt="这一年的照片"><small>'+safe(lead.place)+'　/　'+lead.date+'</small></div></div>'+
  '<div class="section-head"><div><h2>我们的第 '+(pick+1)+' 年</h2><div class="tip">'+range(pick)+' 起　/　'+items.length+' 张照片</div></div><div class="filters" aria-label="恋爱年份">'+yearsList+'</div></div>'+
  (items.length?'<div class="actions"><button data-run>'+icon('play',17)+' 放映这一年</button><a href="#map">'+icon('pin',18)+' 看旅行地图</a></div>'+grid(items):'<div class="empty">新的一年，等我们一起填满。<br><button id="firstPhoto" class="more">添加照片</button></div>')+'</section>';
- if($('firstPhoto'))$('firstPhoto').onclick=()=>$('manage').click();
+ if($('firstPhoto'))$('firstPhoto').onclick=()=>askEditor(null,'new');
 }
 let journalYear=null;
 
@@ -198,6 +211,7 @@ window.addEventListener('keydown',e=>{
 main.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return;
  const d=b.dataset;
+ if(d.write){askEditor(d.trip||null,d.write);return}
  if(d.year){filter=d.year;cards();bindPhotos(main)}
  if(d.period!==undefined){journalYear=+d.period;const sy=scrollY;anniversaries();bindPhotos(main);scrollTo({top:sy,behavior:"instant"})}
  if(d.dir)cycle(+d.dir);
@@ -206,6 +220,15 @@ main.addEventListener('click',e=>{
  if(d.save)toggle(d.save);
 });
 document.addEventListener('click',e=>{const a=e.target.closest('a');if(a&&a.hash===location.hash){e.preventDefault();scrollTo({top:0,behavior:'smooth'})}});
+window.addEventListener('journal:changed',e=>{
+ rebuild();frame=0;filter='全部';journalYear=null;
+ const dest=e.detail?.slug, exists=chapters.some(c=>c.slug===dest);
+ const h=exists?'#trip/'+dest:'#home';
+ history.replaceState(null,'',h);
+ render();
+ clearTimeout(toastTimer);$('toast').textContent=e.detail.message;
+ toastTimer=setTimeout(()=>$('toast').textContent='',4300);
+});
 history.scrollRestoration='manual';window.addEventListener('hashchange',render);render();
 }
 
@@ -248,6 +271,7 @@ function drawJourneyMap(main, chapters, pins, showChapter) {
   const heading=make('div','inner-title jm-heading',page),left=make('div','',heading);
   make('div','tag',left,'TRAVEL ATLAS');
   make('h1','',left,'足迹地图');
+  btn('jr-new jr-map-add',heading,'＋ 记地点','添加地点',()=>window.openJournalEditor?.(null,'place'));
   if(!places.length){make('p','',left,'还没有标注地点的旅行。');return}
   make('div','jm-intro',heading,places.length+' 个地点　·　点选地标，翻看沿途照片');
   const spread=make('div','jm-spread',page),map=make('div','jm-map',spread);
@@ -379,12 +403,13 @@ function drawJourneyMap(main, chapters, pins, showChapter) {
     for(const ch of p.visits){
       const card=btn('jm-post',side,undefined,'翻开'+ch.title,()=>showChapter(ch.slug));
       const image=make('img','',card);
-      image.alt='';image.setAttribute('data-media',ch.thumb);
+      image.alt='';if(ch.thumb)image.setAttribute('data-media',ch.thumb);else image.src='lakeside.webp';
       const desc=make('span','jm-description',card);
       make('small','',desc,ch.date);
       make('strong','',desc,ch.title);
-      make('span','jm-enter',desc,'翻看 '+ch.photos.length+' 张照片  ↗');
+      make('span','jm-enter',desc,ch.photos.length?'翻看 '+ch.photos.length+' 张照片  ↗':'打开日记  ↗');
     }
+    if(p.visits.length)btn('jr-pin-edit',side,'编辑这站的地点','编辑这站的地点',()=>window.openJournalEditor?.(p.visits[0].slug,'place'));
     bindPhotos(main);
   }
   function zoomAt(f,x=W/2,y=H/2){
