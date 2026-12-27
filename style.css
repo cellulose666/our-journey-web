@@ -624,3 +624,4 @@ footer a{font-size:22px}
 }
 @media(max-width:365px){#manage span{display:none}.hero .frontlinks .more{padding:8px 12px;font-size:15px}.dayCopy p,.ribbon{font-size:13px}.jm-title h2{font-size:20px}.filters button{padding:4px 9px}.frontlinks{gap:7px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-iteration-count:1!important;animation-duration:.001ms!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
+.inner-title .love-note{display:flex;align-items:center;gap:8px;font-size:clamp(17px,1.55vw,24px);color:#a84252;letter-spacing:.02em;margin-top:14px}.love-note svg{color:#e57681;transform:rotate(-10deg)}.dayCopy .tag{font-size:clamp(18px,1.55vw,25px);letter-spacing:.08em;color:#a34b4c}
