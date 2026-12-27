@@ -58,14 +58,14 @@ function createPlacePicker(host, initialPins=[], knownPins=[], onChange=()=>{}){
  const note=s=>msg.textContent=s;
  let observer=null, editing=-1, notify=onChange;
  function closeMap(){
-  observer?.disconnect();observer=null;panel.replaceChildren();panel.hidden=true;
+  if(observer)observer.disconnect();observer=null;panel.textContent='';panel.hidden=true;
   row.hidden=false;editing=-1;note('');
  }
  function changed(){
   closeMap();input.value='';suggestions.hidden=true;paint();notify(copy())
  }
  function paint(){
-  line.replaceChildren();
+  line.textContent='';
   line.hidden=!pins.length;
   pins.forEach((p,i)=>{
    const chip=make('div',line,'chip');
@@ -81,7 +81,7 @@ function createPlacePicker(host, initialPins=[], knownPins=[], onChange=()=>{}){
   pins.push(neat(p));changed();
  }
  function matches(){
-  note('');suggestions.replaceChildren();suggestions.hidden=false;
+  note('');suggestions.textContent='';suggestions.hidden=false;
   const q=input.value.trim().replace(/[市县]$/,'');
   const group=q?all.filter(p=>p.name.includes(q)).sort((a,b)=>a.name.indexOf(q)-b.name.indexOf(q)||a.name.length-b.name.length)
    :favorites.filter(p=>!pins.some(x=>x.name===p.name)).slice(0,6);
@@ -155,8 +155,8 @@ function createPlacePicker(host, initialPins=[], knownPins=[], onChange=()=>{}){
    if(editing<0)pins.push(fresh);else pins[editing]=fresh;
    changed()
   });
-  const anchor=p||all.find(t=>t.name===label.value)||pins.at(-1)||favorites[0];
-  let picked=p&&neat(p),x=anchor?.lon??105,y=anchor?.lat??35,span=anchor?7:66;
+  const anchor=p||all.find(t=>t.name===label.value)||pins[pins.length-1]||favorites[0];
+  let picked=p&&neat(p),x=anchor?anchor.lon:105,y=anchor?anchor.lat:35,span=anchor?7:66;
   let w,h,s,t,l,a,drag;
   function locate(lon,lat){
    const point={lon:+lon.toFixed(2),lat:+lat.toFixed(2)};
@@ -182,7 +182,7 @@ function createPlacePicker(host, initialPins=[], knownPins=[], onChange=()=>{}){
     const nearest=catalog.reduce((n,c)=>Math.hypot(c.lon-picked.lon,c.lat-picked.lat)<Math.hypot(n.lon-picked.lon,n.lat-picked.lat)?c:n);
     tip.textContent='已选中 · 靠近'+nearest.name+'，点地图可重新选。'
    }
-   marks.replaceChildren();
+   marks.textContent='';
    const order=all.map(q=>[q,...point(q)]).filter(([_,X,Y])=>X>6&&X<w-18&&Y>13&&Y<h-13)
     .sort((u,v)=>Math.hypot(u[1]-w/2,u[2]-h/2)-Math.hypot(v[1]-w/2,v[2]-h/2));
    for(const [q,X,Y] of order){
@@ -206,17 +206,17 @@ function createPlacePicker(host, initialPins=[], knownPins=[], onChange=()=>{}){
    if(!drag.moved){const r=viewport.getBoundingClientRect();locate(l+(e.clientX-r.left)*s,a-(e.clientY-r.top)*t)}
    drag=null
   };
-  viewport.onpointercancel=viewport.onlostpointercapture=e=>{if(drag?.id===e.pointerId)drag=null};
+  viewport.onpointercancel=viewport.onlostpointercapture=e=>{if(drag&&drag.id===e.pointerId)drag=null};
   viewport.onkeydown=e=>{
    if(e.target!==viewport)return;
    const act={ArrowLeft:()=>x-=s*16,ArrowRight:()=>x+=s*16,ArrowUp:()=>y+=t*16,ArrowDown:()=>y-=t*16,'+':()=>zoom(1.85),'-':()=>zoom(1/1.85),' ':()=>locate(x,y)}[e.key];
    if(act){e.preventDefault();act();render()}
   };
   label.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();foot.querySelector('.cp-confirm').click()}};
-  observer=new ResizeObserver(render);observer.observe(viewport);render();
+  observer=resizeWatch(viewport,render);render();
  }
  paint();
- return {getPins:copy,destroy:()=>{observer?.disconnect();notify=()=>{};shell.remove()}}
+ return {getPins:copy,destroy:()=>{if(observer)observer.disconnect();notify=()=>{};shell.remove()}}
 }
 // Local processing only. Keep the calendar date as recorded, without UTC conversion.
 async function prepareShot(file) {
@@ -224,7 +224,7 @@ async function prepareShot(file) {
   if (file.size > 40 * 1024 * 1024) throw Error('单张照片请控制在 40 MB 以内。');
   const pad = n => String(n).padStart(2, '0');
   const dateOf = d => [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-');
-  const bytes = new Uint8Array(await file.slice(0, 512 * 1024).arrayBuffer());
+  const bytes = new Uint8Array(await readBlob(file.slice(0, 512 * 1024)));
   const ascii = (i, n) => String.fromCharCode(...bytes.subarray(i, i + n));
   const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
   const png = ascii(0, 8) === '\x89PNG\r\n\x1a\n';
@@ -263,7 +263,7 @@ async function prepareShot(file) {
           const raw = ascii(origin + at, 10);
           if (!/^(19|20)\d\d:\d\d:\d\d$/.test(raw)) continue;
           const [y, m, d] = raw.split(':').map(Number);
-          const iso = raw.replaceAll(':', '-');
+          const iso = raw.split(':').join('-');
           if (dateOf(new Date(y, m-1, d, 12)) !== iso) continue;
           if (tag === 0x9003) original = iso;
           else if (tag === 0x9004) digitized = iso;
@@ -313,24 +313,24 @@ async function prepareShot(file) {
 }
 function initEditor(data){
  const ed=byId('editor'),one=id=>ed.querySelector('#'+id);
- const online=!!localPublisher?.online,direct=online&&!localChanges.length;
+ const online=!!(localPublisher&&localPublisher.online),direct=online&&!localChanges.length;
  const uploadURL='https://github.com/cellulose666/our-journey-web/upload/main/updates';
  const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());
- const niceDate=s=>s.replaceAll('.','-'),dot=s=>s.replaceAll('-','.');
+ const niceDate=s=>s.split('.').join('-'),dot=s=>s.split('-').join('.');
  const ico=(path,w=22)=>`<svg viewBox="0 0 24 24" width="${w}" height="${w}" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
  const pen=ico('M5 16 17 4q1-1 2 0l2 2q1 1 0 2L9 20l-6 1zM14 7l4 4M3 21h18'),pic=ico('M20 12v7H3V5h10M17 6h6M20 3v6M3 16l5-5 5 5 2-2 5 5M11 9h.1'),pin=ico('M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z'),xicon=ico('M6 6l12 12M6 18 18 6'),next=ico('m9 6 6 6-6 6',18),left=ico('m15 6-6 6 6 6',18);
  let busy=false,dirty=false,urls=[],locator,model,source,cover,rows=[],historyRows=[],formPins=[],savedPack=null;
- function busyState(val){busy=val;ed.querySelector('.jr-body')?.toggleAttribute('inert',val);
+ function busyState(val){busy=val;const body=ed.querySelector('.jr-body');if(body)body.toggleAttribute('inert',val);
   ed.querySelectorAll('.jr-head button,.jr-foot button').forEach(b=>b.disabled=val)}
  function mark(){dirty=true;savedPack=null}
  function release(){
-  locator?.destroy();locator=null;
+  if(locator)locator.destroy();locator=null;
   urls.forEach(u=>URL.revokeObjectURL(u));urls=[];model=null;source=null;rows=[];historyRows=[];dirty=false;savedPack=null;
  }
  function okLeave(){return !busy&&(!dirty||confirm('这篇日记还没保存，确定放弃刚才的修改吗？'))}
  function exit(){if(okLeave())ed.close()}
  ed.addEventListener('cancel',e=>{e.preventDefault();exit()});
- ed.addEventListener('close',()=>{if(!ed.open){release();ed.replaceChildren()}});
+ ed.addEventListener('close',()=>{if(!ed.open){release();ed.textContent=''}});
  window.addEventListener('beforeunload',e=>{if(dirty||busy){e.preventDefault();e.returnValue=''}});
  function shell(title,html,footer='',back){
   if(!ed.open)ed.showModal();
@@ -363,9 +363,9 @@ function initEditor(data){
   let archive=false;
   function list(){
    const value=one('jr-find').value.trim().toLowerCase();
-   const items=data.chapters.slice().reverse().filter(ch=>!!ch.archived===archive&&[ch.place,ch.title,ch.story,ch.note,ch.date,ch.date.replaceAll('.','-'),...ch.photos.map(p=>p.caption),...data.pins.filter(p=>p.slug===ch.slug).map(p=>p.name)].join(' ').toLowerCase().includes(value));
+   const items=data.chapters.slice().reverse().filter(ch=>!!ch.archived===archive&&[ch.place,ch.title,ch.story,ch.note,ch.date,ch.date.split('.').join('-'),...ch.photos.map(p=>p.caption),...data.pins.filter(p=>p.slug===ch.slug).map(p=>p.name)].join(' ').toLowerCase().includes(value));
    const list=one('jr-trips');
-   list.innerHTML=items.map(ch=>`<button class="jr-item" data-sel="${ch.slug}"><img ${ch.thumb?`data-media="${ch.thumb}"`:'src="lakeside.webp"'} alt=""><span><b>${safe(ch.place)} · ${safe(ch.title)}</b><small>${safe(ch.date)} <em>${ch.photos.length} 张照片 · ${data.pins.filter(p=>p.slug===ch.slug).length} 个地点</em></small></span><i>${archive?'查看':mode==='photos'?'加照片':mode==='place'?'加地点':'编辑'} ${next}</i></button>`).join('')||`<p class="jr-empty">${archive?'还没有收起的日记':'没找到这篇，换个词试试。'}</p>`;
+   list.innerHTML=items.map(ch=>`<button class="jr-item" data-sel="${ch.slug}"><img ${ch.thumb?`data-media="${ch.thumb}"`:'data-cover-art="lake"'} alt=""><span><b>${safe(ch.place)} · ${safe(ch.title)}</b><small>${safe(ch.date)} <em>${ch.photos.length} 张照片 · ${data.pins.filter(p=>p.slug===ch.slug).length} 个地点</em></small></span><i>${archive?'查看':mode==='photos'?'加照片':mode==='place'?'加地点':'编辑'} ${next}</i></button>`).join('')||`<p class="jr-empty">${archive?'还没有收起的日记':'没找到这篇，换个词试试。'}</p>`;
    bindPhotos(list);
    list.querySelectorAll('[data-sel]').forEach(b=>b.onclick=()=>write(b.dataset.sel,archive?'edit':mode));
   }
@@ -379,7 +379,7 @@ function initEditor(data){
   async function review(files){
    resetBatch();busyState(true);
    try{
-    const known=new Set(data.chapters.flatMap(c=>c.photos.map(p=>p.src)));
+    const known=new Set(mergeLists(data.chapters,c=>c.photos.map(p=>p.src)));
     const entries=new Map(localChanges.map(p=>[p.name,p.file]));
     for(const f of files){
      if(!packetRE.test(f.name)||f.size<33||f.size>20*1024*1024)throw Error('请选择原文件名以 memo- 开头的日记加密包。');
@@ -388,7 +388,7 @@ function initEditor(data){
     const notes=[];
     for(const [name,file] of [...entries].sort(([a],[b])=>a.localeCompare(b))){
      let e;
-     try{e=await parseEntry(albumKey,name,new Uint8Array(await file.arrayBuffer()))}catch{throw Error('有文件无法验证，请重新下载这本日记的加密包。')}
+     try{e=await parseEntry(albumKey,name,new Uint8Array(await readBlob(file)))}catch{throw Error('有文件无法验证，请重新下载这本日记的加密包。')}
      if(e.v!==2||!e.trip||!Array.isArray(e.trip.photos)||!e.media)throw Error('请选择新版管理页导出的日记加密包。');
      for(const p of e.trip.photos){
       if(!known.has(p.src)&&!photoURLs.has(p.src)&&!e.media[p.src])throw Error('缺少之前的照片，请一次选中这次所有待同步的包。');
@@ -448,7 +448,7 @@ function initEditor(data){
   rows=model.photos.map(({src,date,caption,w,h})=>({src,date,caption,w,h}));
   cover=model.cover;
   formPins=data.pins.filter(p=>p.slug===model.slug).map(({name,lat,lon})=>({name,lat,lon}));
-  const hero=data.heroes.find(([id])=>data.chapters.some(c=>c.slug===id&&!c.archived&&c.cover))?.[0]===model.slug;
+  const hero=(data.heroes.find(([id])=>data.chapters.some(c=>c.slug===id&&!c.archived&&c.cover))||[])[0]===model.slug;
   const status=direct?'保存并同步':'保存到本机';
   const makePlace=mode==='place'&&!id;
   const photoArea=`<section id="jr-media" class="jr-sect"><div class="jr-between"><h3>照片 <span id="jr-count"></span></h3><button id="jr-undo" hidden>撤销移除</button></div>
@@ -458,7 +458,7 @@ function initEditor(data){
   const info=`<section class="jr-sect jr-info">
    <div id="jr-captionline"><label>相册里的地点或活动名<input id="jr-name" maxlength="40" placeholder="可用地图上的地名" value="${safe(model.place)}"></label>
    <label>日记标题<input id="jr-title" maxlength="60" placeholder="给这一天起个名字" value="${safe(model.title)}"></label></div>
-   <label id="jr-no-date">日期<input id="jr-day" type="date" min="${data.together}" value="${safe(niceDate(model.day||rows[0]?.date||dot(today())))}"></label>
+   <label id="jr-no-date">日期<input id="jr-day" type="date" min="${data.together}" value="${safe(niceDate(model.day||(rows[0]||{}).date||dot(today())))}"></label>
    <label>想写的话<textarea rows="3" id="jr-story" maxlength="1600" placeholder="那天发生了什么？">${safe(model.story)}</textarea></label>
    ${model.note?`<label>小寄语<input id="jr-note" value="${safe(model.note)}" maxlength="100"></label>`:''}
    </section>`;
@@ -508,7 +508,7 @@ function initEditor(data){
       const total=rows.filter(r=>r!==prev&&r.img).reduce((n,r)=>n+r.img.size,0)+p.img.size;
       if(total>14*1024*1024){fails.push('这一批已接近上限，请先保存，再继续添加。');break}
       const url=URL.createObjectURL(p.img);urls.push(url);
-      const row={...p,url,src:randhex(16),date:prev&&p.source!=='exif'?prev.date:dot(p.date),caption:prev?.caption||''};
+      const row={...p,url,src:randhex(16),date:prev&&p.source!=='exif'?prev.date:dot(p.date),caption:(prev||{}).caption||''};
       if(target&&prev){rows.splice(index,1,row);if(cover===target)cover=row.src}
       else{rows.push(row);if(rows.length===1)cover=row.src}
       mark();added++;
@@ -541,13 +541,13 @@ function initEditor(data){
    if(el.matches('.jr-date'))p.date=dot(el.value)
   };
   one('jr-list').onclick=e=>{
-   const cmd=e.target.closest('[data-cmd]')?.dataset.cmd;if(!cmd)return;
+   const btn=e.target.closest('[data-cmd]');if(!btn)return;const cmd=btn.dataset.cmd;
    const index=+e.target.closest('article').dataset.index,p=rows[index];
    if(cmd==='replace'){choose(p.src);return}
    if(cmd==='cover')cover=p.src;
    if(cmd==='remove'){
     historyRows.push({index,p,cover});rows.splice(index,1);
-    if(cover===p.src)cover=rows[0]?.src||'';
+    if(cover===p.src)cover=(rows[0]||{}).src||'';
     one('jr-feedback').textContent='已移出这篇日记，保存前可撤销。';
    }
    if(cmd==='up'||cmd==='down'){
@@ -566,20 +566,20 @@ function initEditor(data){
    const loc=one('jr-loc');
    if(!loc.querySelector('.cp-panel').hidden){loc.scrollIntoView({block:'center'});throw Error('请先确认地图上选的地点，或点「取消」。')}
    if(loc.querySelector('.cp-row input').value.trim()){loc.querySelector('.cp-row input').focus();throw Error('请从搜索结果里选一个地点，或者清空搜索框。')}
-   const pins=locator.getPins(),day=dot(one('jr-day').value),place=name.value.trim()||pins[0]?.name||'在一起的日子';
+   const pins=locator.getPins(),day=dot(one('jr-day').value),place=name.value.trim()||(pins[0]||{}).name||'在一起的日子';
    let title=one('jr-title').value.trim(),story=one('jr-story').value.trim();
    if(!source&&!title&&!story&&!pins.length&&!name.value.trim()&&!rows.length)throw Error('先加张照片、标个地点或写点什么吧。');
    if(model.archived&&!data.chapters.some(c=>c.slug!==model.slug&&!c.archived))throw Error('请至少保留一篇可见的日记。');
    if(!rows.length&&(!validDay(day)||niceDate(day)<data.together))throw Error('请核对日记日期，要在纪念日当天或之后。');
-   if(!title)title=(rows[0]?.date||day)+' 的回忆';
+   if(!title)title=((rows[0]||{}).date||day)+' 的回忆';
    const photos=rows.map(({src,w,h,date,caption},i)=>{
     if(!validDay(date)||niceDate(date)<data.together)throw Error('请核对第 '+(i+1)+' 张照片的日期，要在纪念日当天或之后。');
     return {src,w,h,date,caption:caption.trim()||title}
    });
-   const trip={slug:model.slug,place,title,story,day,archived:!!model.archived,cover:cover||'',photos,note:one('jr-note')?.value.trim()||''};
+   const trip={slug:model.slug,place,title,story,day,archived:!!model.archived,cover:cover||'',photos,note:one('jr-note')&&one('jr-note').value.trim()||''};
    tripDate(trip);
    const want=!!rows.length&&one('jr-home-cover').checked;
-   return {v:2,rev:randhex(12),base:source?.revision||'',trip,pins,feature:hero===want?null:want,media:{}};
+   return {v:2,rev:randhex(12),base:(source||{}).revision||'',trip,pins,feature:hero===want?null:want,media:{}};
   }
   function togglePreview(){
    say('');const view=one('jr-preview'),show=view.hidden;
@@ -616,7 +616,7 @@ function initEditor(data){
      syncedNames.push(packet.name);message='已同步，其他设备稍后刷新即可查看'
     }else{
      try{
-      await pendingIO('save',packet.name,await packet.file.arrayBuffer());
+      await pendingIO('save',packet.name,await readBlob(packet.file));
       localChanges.push({...packet,title:recipe.trip.place})
      }catch{
       downloadEntry(packet);

@@ -3,13 +3,63 @@ const byId=id=>document.getElementById(id);
 const utf8=new TextEncoder(), decoder=new TextDecoder();
 const enc=s=>utf8.encode(s);
 const randhex=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),b=>b.toString(16).padStart(2,'0')).join('');
-const safe=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safe=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let photoURLs=new Map(),working=new Map(),albumState,localPublisher,editionNames=[],albumKey;
 function verify(x){if(!x)throw new Error('数据格式不正确，请刷新重试。')}
-async function loadBytes(url){
- const r=await fetch(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
- if(!r.ok)throw new Error('未能载入相册，请检查连接后重试。');
- return new Uint8Array(await r.arrayBuffer());
+// A failed optional request must not invalidate successful password verification.
+let runId=0;
+const inFlight=new Set();
+function bounded(task,ms,cancel){
+ let timer;
+ const limit=new Promise((_,reject)=>{timer=setTimeout(()=>{
+   reject(Error('等待连接超时'));if(cancel)cancel()
+ },ms)});
+ return Promise.race([task,limit]).finally(()=>clearTimeout(timer));
+}
+async function loadBytes(url,timeout=17500){
+ const controller=typeof AbortController!=='undefined'?new AbortController():null;
+ if(controller)inFlight.add(controller);
+ try{
+  return await bounded((async()=>{
+    const r=await fetch(url,{cache:url.startsWith('media/')?'default':'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:controller?controller.signal:undefined});
+    if(!r.ok)throw Error('请求未成功');
+    return new Uint8Array(await r.arrayBuffer())
+  })(),timeout,()=>controller&&controller.abort())
+ }finally{if(controller)inFlight.delete(controller)}
+}
+async function readTwice(url,ms,read,run=runId){
+ for(let attempt=0;attempt<2;attempt++){
+  if(run!==runId)throw Error('已锁定');
+  try{
+   const src=attempt?url+'?retry='+Date.now():url;
+   const bytes=await loadBytes(src,ms);
+   if(run!==runId)throw Error('已锁定');
+   return await read(bytes)
+  }catch(err){
+   if(attempt||run!==runId)throw err;
+   await new Promise(resolve=>setTimeout(resolve,250))
+  }
+ }
+}
+function unpackBase(){
+ const text=byId('sealed-index').textContent.trim();
+ return Uint8Array.from(atob(text),c=>c.charCodeAt(0));
+}
+function readBlob(blob){
+ if(blob.arrayBuffer)return blob.arrayBuffer();
+ return new Promise((resolve,reject)=>{
+  const rd=new FileReader();
+  rd.onload=()=>resolve(rd.result);rd.onerror=()=>reject(Error('文件读取失败'));
+  rd.readAsArrayBuffer(blob)
+ });
+}
+function mergeLists(items,fn){return [].concat(...items.map(fn))}
+function resizeWatch(node,refresh){
+ if(typeof ResizeObserver==='function'){
+  const observer=new ResizeObserver(refresh);observer.observe(node);return observer
+ }
+ window.addEventListener('resize',refresh);
+ return {disconnect:()=>window.removeEventListener('resize',refresh)}
 }
 async function unpack(key,bytes,aad){
  return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:enc(aad)},key,bytes.slice(12)));
@@ -28,26 +78,39 @@ function addURL(id,bytes){
 function photoURL(id){
  verify(/^[a-f0-9]{32}$/.test(id));
  if(photoURLs.has(id))return Promise.resolve(photoURLs.get(id));
- if(!working.has(id))working.set(id,(async()=>{
-  const bytes=await loadBytes('media/'+id+'.bin');
-  return addURL(id,await unpack(albumKey,bytes,'photo:'+id));
- })().finally(()=>working.delete(id)));
+ if(!working.has(id)){
+  const run=runId,key=albumKey;
+  const job=readTwice('media/'+id+'.bin',14500,bytes=>unpack(key,bytes,'photo:'+id),run)
+  .then(bytes=>{if(run!==runId||!albumKey)throw Error('已锁定');return addURL(id,bytes)})
+  .finally(()=>{if(working.get(id)===job)working.delete(id)});
+  working.set(id,job)
+ }
  return working.get(id);
 }
 function paintPhoto(img){
  const id=img.dataset.media;
- if(!id||img.dataset.loaded===id)return;
+ if(!id||img.dataset.loaded===id||!albumKey)return;
  img.dataset.loaded=id;
- photoURL(id).then(url=>{if(img.dataset.media===id)img.src=url}).catch(()=>{
+ const run=runId;
+ photoURL(id).then(url=>{
+  if(run===runId&&img.dataset.media===id){img.src=url;delete img.dataset.retry}
+ }).catch(()=>{
+  if(run!==runId||img.dataset.media!==id)return;
   delete img.dataset.loaded;
-  img.alt='加载失败，点此重试';
-  img.addEventListener('click',()=>paintPhoto(img),{once:true});
+  img.dataset.retry='true';img.alt='加载失败，点此重试'
  });
 }
+document.addEventListener('click',e=>{
+ const picture=e.target.closest('img[data-retry]');
+ if(!picture)return;
+ e.stopPropagation();e.preventDefault();paintPhoto(picture)
+},true);
+window.addEventListener('online',()=>document.querySelectorAll('img[data-retry]').forEach(paintPhoto));
 function setMedia(img,id){img.removeAttribute('src');delete img.dataset.loaded;img.dataset.media=id;paintPhoto(img)}
-const watches=new IntersectionObserver(entries=>{for(const e of entries)if(e.isIntersecting){watches.unobserve(e.target);paintPhoto(e.target)}},{rootMargin:'540px'});
+const watches=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{for(const e of entries)if(e.isIntersecting){watches.unobserve(e.target);paintPhoto(e.target)}},{rootMargin:'340px'}):{observe:paintPhoto,disconnect(){}};
 function bindPhotos(scope){
- scope.querySelectorAll('img[data-media]').forEach(img=>{if(img.fetchPriority==='high')paintPhoto(img);else if(!img.dataset.loaded)watches.observe(img)});
+ scope.querySelectorAll('img[data-cover-art]').forEach(img=>{if(!img.getAttribute('src'))img.src=byId('cover-'+img.dataset.coverArt).src});
+ scope.querySelectorAll('img[data-media]').forEach(img=>{if(img.getAttribute('fetchpriority')==='high')paintPhoto(img);else if(!img.dataset.loaded)watches.observe(img)});
 }
 function addEdition(data,e){
  verify(Array.isArray(e.photos)&&e.photos.length>0&&/^[a-f0-9]{16}$/.test(e.slug));
@@ -72,7 +135,7 @@ function addEdition(data,e){
   if(!ch.cover||ch.cover===item.replace||item.isCover){ch.cover=src;ch.thumb=src}
  }
  ch.photos.sort((a,b)=>a.date.localeCompare(b.date));
- const a=ch.photos[0].date,b=ch.photos.at(-1).date;
+ const a=ch.photos[0].date,b=ch.photos[ch.photos.length-1].date;
  ch.year=a.slice(0,4);ch.date=a+(a===b?'':' — '+(a.slice(0,4)===b.slice(0,4)?b.slice(5):b));
  if(e.create)data.chapters.sort((a,b)=>a.photos[0].date.localeCompare(b.photos[0].date));
 }
@@ -82,7 +145,7 @@ let localChanges=[],syncedNames=[],journalDB,loadNotes=[],journalSalt='';
 const packetRE=/^memo-[0-9]{13}-[a-f0-9]{12}\.bin$/;
 const dayRE=/^\d{4}\.\d{2}\.\d{2}$/;
 function validDay(d){
- const s=String(d).replaceAll('.','-');
+ const s=String(d).split('.').join('-');
  return dayRE.test(d)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 }
 function storeOpen(){
@@ -104,7 +167,7 @@ async function pendingIO(type,name,bytes){
  });
 }
 function tripDate(ch){
- const dates=ch.photos.map(p=>p.date).sort(),a=dates[0]||ch.day,b=dates.at(-1)||a;
+ const dates=ch.photos.map(p=>p.date).sort(),a=dates[0]||ch.day,b=dates[dates.length-1]||a;
  verify(validDay(a)&&validDay(b));
  ch.day=a;ch.year=a.slice(0,4);ch.date=a+(a===b?'':' — '+(a.slice(0,4)===b.slice(0,4)?b.slice(5):b));
 }
@@ -113,7 +176,7 @@ function applyEntry(data,e){
  const {rev,base,trip,media,pins,feature}=e;
  verify(/^[0-9a-f]{24}$/.test(rev)&&/^[a-f0-9]{16}$/.test(trip.slug)&&Array.isArray(trip.photos)&&Array.isArray(pins));
  const prev=data.chapters.find(c=>c.slug===trip.slug);
- if(prev?.revision===rev)return;
+ if(prev&&prev.revision===rev)return;
  verify(typeof trip.place==='string'&&trip.place.length>0&&typeof trip.title==='string'&&typeof trip.story==='string');
  const next={slug:trip.slug,title:trip.title,place:trip.place,story:trip.story,note:String(trip.note||''),revision:rev,day:trip.day,archived:!!trip.archived,photos:[]};
  const decoded=[],seen=new Set();
@@ -134,9 +197,9 @@ function applyEntry(data,e){
   return {name:p.name.trim(),lat:p.lat,lon:p.lon,slug:next.slug}
  });
  tripDate(next);
- next.cover=(seen.has(trip.cover)?trip.cover:next.photos[0]?.src)||'';
- next.thumb=next.cover&&next.cover===prev?.cover?prev.thumb:next.cover;
- const conflict=(prev?.revision||'')!==base;
+ next.cover=(seen.has(trip.cover)?trip.cover:(next.photos[0]||{}).src)||'';
+ next.thumb=next.cover&&prev&&next.cover===prev.cover?prev.thumb:next.cover;
+ const conflict=((prev||{}).revision||'')!==base;
  if(conflict){
   next.slug=rev.slice(0,16);next.title+='（待核对）';next.archived=false;
   locations.forEach(p=>p.slug=next.slug);
@@ -162,25 +225,48 @@ async function parseEntry(key,name,bytes){
  verify(packetRE.test(name)&&decoder.decode(bytes.subarray(0,4))==='JRN1');
  return JSON.parse(decoder.decode(await unpack(key,bytes.slice(4),'edition:'+name)));
 }
-async function getEditions(data,key){
- const response=await loadBytes('editions.json?t='+Date.now());
- const names=JSON.parse(decoder.decode(response));verify(Array.isArray(names)&&names.every(n=>packetRE.test(n)));
- syncedNames=names.sort();localChanges=[];loadNotes=[];
- for(const name of syncedNames){
-  const bytes=await loadBytes('updates/'+name);
-  applyEntry(data,await parseEntry(key,name,bytes));
+async function getEditions(data,key,run){
+ localChanges=[];loadNotes=[];syncedNames=[];
+ const current=()=>{if(run!==runId)throw Error('已锁定')};
+ const pendingTask=bounded(pendingIO('list'),1650).catch(()=>null);
+ let pending,complete=true;
+ const confirmed=new Set();
+ try{
+  const names=await readTwice('editions.json',2200,bytes=>{
+   const list=JSON.parse(decoder.decode(bytes));
+   verify(Array.isArray(list)&&list.every(n=>packetRE.test(n))&&new Set(list).size===list.length);
+   return list.sort()
+  },run);
+  pending=await pendingTask;current();
+  for(const name of names){
+   const result=await readTwice('updates/'+name,14500,async bytes=>({entry:await parseEntry(key,name,bytes),bytes}),run);
+   current();
+   applyEntry(data,result.entry);
+   syncedNames.push(name);
+   const local=pending&&pending.find(p=>p.name===name);
+   if(local){
+    const old=new Uint8Array(local.bytes);
+    if(old.length===result.bytes.length&&old.every((b,i)=>result.bytes[i]===b)){
+     confirmed.add(name);
+     pendingIO('remove',name).catch(()=>{});
+    }else loadNotes.push('同步包内容有差异，已保留本机副本。')
+   }
+  }
+ }catch(err){
+  current();complete=false;
  }
- let pending=[];
- try{pending=await pendingIO('list')}catch{loadNotes.push('浏览器存储不可用，可以导出加密包。')}
- for(const entry of pending){
-  if(names.includes(entry.name)){await pendingIO('remove',entry.name).catch(()=>{});continue}
+ pending=await pendingTask;current();
+ if(!pending)loadNotes.push('暂时读不到本机修改，请保留浏览器数据。');
+ for(const entry of pending||[]){
+  if(confirmed.has(entry.name))continue;
   try{
-   const change=await parseEntry(key,entry.name,new Uint8Array(entry.bytes));
+   const change=await parseEntry(key,entry.name,new Uint8Array(entry.bytes));current();
    applyEntry(data,change);
-   localChanges.push({name:entry.name,file:new Blob([entry.bytes],{type:'application/octet-stream'}),title:change.trip?.place||'相册更新'});
-  }catch{loadNotes.push('有本机更改无法恢复，已保留加密副本。')}
+   localChanges.push({name:entry.name,file:new Blob([entry.bytes],{type:'application/octet-stream'}),title:(change.trip||{}).place||'相册更新'});
+  }catch(err){current();loadNotes.push('有本机更改无法恢复，已保留加密副本。')}
  }
- return [...names,...localChanges.map(p=>p.name)].sort();
+ editionNames=syncedNames.concat(localChanges.map(p=>p.name)).sort();
+ return complete
 }
 function downloadEntry(pack){
  const a=document.createElement('a');a.download=pack.name;a.href=URL.createObjectURL(pack.file);
@@ -191,11 +277,14 @@ async function pushEntry(pack,count){
  const info=await resp.json();if(!resp.ok||!info.ok)throw Error(info.message||'未能同步，请重试。');
 }
 function conceal(){
+ runId++;inFlight.forEach(c=>c.abort());watches.disconnect();working.clear();
+ showStatus('');localPublisher=null;editionNames=[];syncedNames=[];
+ byId('main').textContent='';byId('opening').textContent='';
  document.title='二阳和酸酸的恋爱日记';
  byId('album-name').textContent=byId('footer-name').textContent='恋爱日记';
  byId('album-name').parentElement.setAttribute('aria-label','恋爱日记，回到首页');
  document.body.className='sealed';
- byId('album').hidden=true;byId('gate').hidden=false;byId('pass').value='';
+ byId('album').hidden=true;byId('picture').removeAttribute('src');byId('gate').hidden=false;byId('pass').value='';
  for(const d of document.querySelectorAll('dialog[open]'))d.close();
  albumKey=null;albumState=null;localChanges=[];
  for(const url of photoURLs.values())URL.revokeObjectURL(url);
@@ -208,35 +297,91 @@ byId('peek').onclick=()=>{
  const p=byId('pass');p.type=p.type==='password'?'text':'password';
  byId('peek').setAttribute('aria-label',p.type==='password'?'显示密码':'隐藏密码');
 };
+function showStatus(text,action,label='重试'){
+ const box=byId('sync-status'),button=byId('sync-again');
+ byId('sync-text').textContent=text||'';
+ button.textContent=label;button.hidden=!action;button.onclick=action||null;
+ box.hidden=!text;
+}
+function compatibilityView(data){
+ const area=byId('main');
+ document.body.classList.add('simple-view','reading-only');
+ byId('album-name').textContent=data.bookTitle;
+ watches.disconnect();
+ area.innerHTML='<section class="container simple-album"><h1>'+safe(data.bookTitle)+'</h1>'+
+ data.chapters.filter(c=>!c.archived).map(c=>'<details><summary>'+safe(c.place)+' · '+safe(c.title)+'</summary><small>'+safe(c.date)+'</small><p>'+safe(c.story)+'</p>'+
+ c.photos.map(p=>'<figure><img data-media="'+p.src+'" alt="'+safe(p.caption)+'"><figcaption>'+safe(p.caption)+'</figcaption></figure>').join('')+'</details>').join('')+'</section>';
+ area.querySelectorAll('details').forEach(d=>d.ontoggle=()=>{if(d.open)bindPhotos(d)});
+ showStatus('已打开简洁版。可点开每篇日记看照片，完整功能可用系统浏览器打开。');
+}
+function enableEditing(data){
+ document.body.classList.remove('reading-only');
+ try{
+  initEditor(data);showStatus('')
+ }catch(err){
+  document.body.classList.add('reading-only');
+  showStatus('可以正常看日记，暂时无法编辑。',()=>location.reload(),'刷新')
+ }
+}
+// Re-read from the sealed base on every retry. Never apply an update twice.
+async function openBook(key,encrypted,run,verified){
+ const readBase=async()=>JSON.parse(decoder.decode(await unpack(key,encrypted,'album-v1')));
+ const data=await readBase();if(run!==runId)return;verified();
+ byId('enter').textContent='正在翻开日记…';
+ const ready=await getEditions(data,key,run);
+ if(location.hostname==='127.0.0.1'){
+  try{
+   const s=JSON.parse(decoder.decode(await loadBytes('local-status',1800)));
+   if(s.editor)localPublisher=s
+  }catch(err){}
+ }
+ if(run!==runId)return;
+ albumKey=key;albumState=data;
+ byId('opening').textContent=data.opening;
+ byId('gate').hidden=true;byId('album').hidden=false;document.body.className='';
+ try{startJournal(data)}catch(err){compatibilityView(data);return}
+ if(ready){enableEditing(data);return}
+ document.body.classList.add('reading-only');
+ function paused(){showStatus('暂时没读到全部更新，先看看已加载的日记。',retry,'重试同步')}
+ async function retry(){
+  if(run!==runId)return;
+  showStatus('正在重新读取更新…');
+  try{
+   const fresh=await readBase();if(run!==runId)return;
+   const done=await getEditions(fresh,key,run);if(run!==runId)return;
+   if(done){
+    Object.assign(data,fresh);
+    window.dispatchEvent(new CustomEvent('journal:changed',{detail:{message:'日记已更新'}}));
+    enableEditing(data);return
+   }
+  }catch(err){}
+  if(run===runId)paused()
+ }
+ paused()
+}
 byId('unlock').onsubmit=async ev=>{
  ev.preventDefault();
  const button=byId('enter'),msg=byId('error'),input=byId('pass');
  if(button.disabled)return;
+ const run=++runId;
  button.disabled=true;button.textContent='正在打开…';msg.textContent='';
  let step=0;
  try{
-  if(!window.crypto?.subtle)throw Error('请使用新版浏览器通过 HTTPS 打开。');
-  const packed=await loadBytes('vault.bin');
+  if(!window.crypto||!window.crypto.subtle)throw Error('请从右上角菜单选择「在浏览器打开」。');
+  const packed=unpackBase();
   verify(decoder.decode(packed.slice(0,4))==='JRN1');
   const pass=input.value.trim().toUpperCase().replace(/[\s-]/g,'').replace(/(.{5})(?=.)/g,'$1-');
   input.value='';input.type='password';byId('peek').setAttribute('aria-label','显示密码');
   const base=await crypto.subtle.importKey('raw',enc(pass),'PBKDF2',false,['deriveKey']);
   const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:packed.slice(4,20),iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  if(run!==runId)return;
   step=1;
-  const manifest=await unpack(key,packed.slice(20),'album-v1');
-  step=2;
-  const data=JSON.parse(decoder.decode(manifest));
-  journalSalt=Array.from(packed.slice(4,20)).join('-');editionNames=await getEditions(data,key);
-  if(location.hostname==='127.0.0.1'){
-   try{const s=await (await fetch('local-status',{cache:'no-store'})).json();if(s.editor)localPublisher=s}catch{}
-  }
-  albumKey=key;albumState=data;
-  byId('opening').textContent=data.opening;
-  byId('gate').hidden=true;byId('album').hidden=false;document.body.className='';
-  startJournal(data);initEditor(data);
+  journalSalt=Array.from(packed.slice(4,20)).join('-');
+  await openBook(key,packed.slice(20),run,()=>{step=2});
  }catch(err){
+  if(run!==runId)return;
   conceal();
-  msg.textContent=step===1?'密码不对，请再试一次。':step===2?'未能读完相册，请稍后刷新重试。':err.message;
-  input.focus();
+  msg.textContent=step===1?'密码不对，请再试一次。':step===2?'请点右上角「…」，在浏览器打开日记。':'当前浏览器未能打开日记，请用系统浏览器重试。';
+  if(step===1)input.focus();
  }finally{button.disabled=false;button.textContent='翻开日记　→'}
 };
