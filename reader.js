@@ -35,8 +35,8 @@ function cover(){
 function home(){
  main.innerHTML=`<section class="hero" aria-label="封面精选">
  <div id="heroPic"></div><div class="shade"></div>
- <div class="hero-copy"><div class="tag">OUR JOURNEY &nbsp; / &nbsp; ${years[0]} — ${years.at(-1)}</div>
- <h1>和你，在路上</h1><p>${safe(data.intro)}</p>
+ <div class="hero-copy"><div class="tag">OUR JOURNEY &nbsp; · &nbsp; ${years[0]} — ${years.at(-1)}</div>
+ <h1>和你<span class="pause-comma">，</span>在路上<svg class="hero-heart" viewBox="0 0 40 36" aria-hidden="true"><use href="#littleHeart"/></svg></h1><p>${safe(data.intro)}</p>
  <div class="frontlinks"><a href="#days" class="more">${icon('heart',18)} 纪念日</a><a href="#map" class="more">${icon('pin',18)} 旅行地图</a></div></div>
  <div class="compass"><a id="openTrip"><div class="line" id="location" aria-live="polite"></div></a>
  <div class="steer"><div class="steps" id="step"></div><button data-dir="-1" class="arrow" aria-label="上一张封面">${icon('left')}</button><button data-dir="1" class="arrow" aria-label="下一张封面">${icon('right')}</button></div>
@@ -101,7 +101,7 @@ function anniversaries(){
  const lead=items[Math.min(items.length-1,1)]||all[0];
  const range=n=>[y+n,two(m),two(d)].join('.');
  main.innerHTML='<section class="container anniversary"><a href="#home" class="plain">'+icon('left',17)+' 返回相册</a>'+
- '<div class="keepsake"><div class="dayCopy"><div class="tag">OUR ANNIVERSARY</div><h1>我们在一起的第 <b>'+count+'</b> 天</h1><p>从 '+y+' 年 '+m+' 月 '+d+' 日那天起</p><div class="ribbon">'+icon('heart',19,true)+(anniversary?'今天是我们的 '+yr+' 周年纪念日':'距离 '+(yr+1)+' 周年，还有 '+distance+' 天')+'</div></div>'+
+ '<div class="keepsake"><div class="dayCopy"><svg class="friends" viewBox="0 0 320 170" aria-hidden="true"><use href="#pals"/></svg><div class="tag">OUR ANNIVERSARY</div><h1>我们在一起的第 <b>'+count+'</b> 天</h1><p>从 '+y+' 年 '+m+' 月 '+d+' 日那天起</p><div class="ribbon">'+icon('heart',19,true)+(anniversary?'今天是我们的 '+yr+' 周年纪念日':'距离 '+(yr+1)+' 周年，还有 '+distance+' 天')+'</div></div>'+
  '<div class="snap"><img data-media="'+lead.src+'" alt="这一年的照片"><small>'+safe(lead.place)+'　/　'+lead.date+'</small></div></div>'+
  '<div class="section-head"><div><h2>我们的第 '+(pick+1)+' 年</h2><div class="tip">'+range(pick)+' 起　/　'+items.length+' 张照片</div></div><div class="filters" aria-label="恋爱年份">'+yearsList+'</div></div>'+
  (items.length?'<div class="actions"><button data-run>'+icon('play',17)+' 放映这一年</button><a href="#map">'+icon('pin',18)+' 看旅行地图</a></div>'+grid(items):'<div class="empty">新的一年，等我们一起填满。<br><button id="firstPhoto" class="more">添加照片</button></div>')+'</section>';
